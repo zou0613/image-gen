@@ -1,58 +1,54 @@
 # image-gen
 
-把提示词和你选定的参考图发给 Extroco，生成图片并保存到本地。人可以直接用 Python 命令行；Agent 可以读取 [Skill 说明](SKILL.md)，再用同一脚本或 stdio MCP 工具 `image_gen`。只想在终端生图，不用安装 DSH 或配置 MCP。
+把提示词和你选定的参考图发给 Extroco，生成图片并保存到本地。可以直接运行 Python 命令行，也可以让支持执行本地命令的 Agent 按 [Skill 说明](SKILL.md) 调用同一脚本。
 
-## 安装与离线检查
+## 给收到仓库地址的 Agent：首次安装
 
-需要 Git 和 Python 3（建议 3.8 或更新版本）；不用装第三方 Python 包。先检查宿主的 Skill 目录、会话技能列表里是否已有 `image-gen`，核对来源是否为 [zou0613/image-gen](https://github.com/zou0613/image-gen)。**遇到同名副本就停下，不覆盖，也不要再装一份来遮住它。** 如果只想试 CLI，可克隆到一个新的普通目录。
+需要 Git 和 Python 3（建议 3.8 或更新版本），不需要第三方 Python 包。只想用命令行？克隆到一个新的普通目录即可，然后跳到[检查密钥](#先查现有密钥不生图)。要让 Agent 发现这个 Skill，则按下面安装：
 
-DSH 默认会扫描项目根目录下的 `.agents/skills/`。在需要使用这个 Skill 的项目根目录执行以下命令（其他 Agent 换成其文档指定的技能目录）：
+1. 查**当前客户端**的文档，找到它扫描的技能目录。只给某个项目用就选项目级目录；要跨项目用就选客户端支持的用户级目录。不要把另一个客户端的路径当成默认值。
+2. 检查目标目录和客户端的技能列表。如果已经有 `image-gen`，先核对来源：同为 [zou0613/image-gen](https://github.com/zou0613/image-gen) 且包含下文所需脚本就复用；不同源或来源不明就停下，不覆盖，也不另装一份遮住它。
+3. 确认没有同名项后，进入刚查到的技能目录，运行 `git clone https://github.com/zou0613/image-gen.git image-gen`。
+4. 按客户端说明刷新技能列表或重开会话，确认列表中出现 `image-gen`，并能加载这份仓库的 [Skill 说明](SKILL.md)。如果没有，先核对扫描目录和安装范围；克隆成功不等于客户端已发现。
+
+### 先查现有密钥，不生图
+
+在实际运行生图脚本的环境里，从 Skill 目录执行：
 
 ```sh
-mkdir -p .agents/skills &&
-  test ! -e .agents/skills/image-gen && test ! -L .agents/skills/image-gen &&
-  git clone https://github.com/zou0613/image-gen.git .agents/skills/image-gen
+python3 scripts/check_models.py --check-image
 ```
 
-在克隆的 `image-gen` 目录里运行：
+脚本只取 `EXTROCO_API_KEY`。不要打印它、列出全部环境变量或翻用户的配置文件找密钥。缺值时不联网；有值时只请求 `GET /v1/models`。按结果往下走：
+
+| 检查结果 | 安装 Agent 怎么做 |
+|---|---|
+| 列出已支持的生图模型（退出码 0） | 复用这把密钥。若仅临时注入，按下文持久保存；已经持久配置则不用重写。记下返回的模型 ID，实际生成时用 `--model` 传入。 |
+| 当前进程缺密钥 | 如果用户已保存过，先重新加载或重启宿主；否则让用户提供已有密钥，没有再引导申请。 |
+| 鉴权失败（401） | 核对是否复制完整；密钥已撤销或无效才引导重新申请。 |
+| 密钥有效，但未查到已支持的生图模型 | 不能确认可生图。先检查密钥是否选了「生图专用」分组；只有语言模型不等于密钥无效。 |
+| 权限不足（403）或列表为空 | 检查账号权限和分组，不自动换钥。 |
+| 超时、服务异常或返回格式异常 | 保留原配置，稍后重查。 |
+
+### 需要申请时，一次发完整路径
+
+打开 [Extroco](https://extroco.com) → 左侧「API密钥」→ 右上角「创建API密钥」→ 选择「生图专用」分组并创建 → 回到「API密钥」列表点复制。用户卡住时再逐步带他操作。
+
+### 验证后保存在用户自己的设备上
+
+用户可把新密钥粘贴给自己的 Agent（优先使用对话中的隐藏输入；普通对话可能留存）。不要复述密钥、写进命令参数、项目或日志。宿主支持私密进程注入时，把候选值仅注入安装助手的 `EXTROCO_API_KEY`；不支持时，让用户在自己终端的隐藏提示处输入，不要把聊天内容拼成命令。
 
 ```sh
-python3 scripts/image_gen.py --help
-python3 scripts/image_gen.py check
+python3 scripts/setup_key.py            # 复用当前值；没有则隐藏输入
+# 要输入另一把候选密钥，改用：python3 scripts/setup_key.py --new-key
 ```
 
-`check` 是本地配置检查，不联网、不生图，也不能证明余额充足或模型可用。看返回的 `api_key_configured` 和 `model_configured`：`false` 表示对应环境变量未设置，不是远端鉴权失败。不要靠生成一张图来验收安装。
+助手先在线验证。若已有不同的用户级变量或持久值，说明替换也会影响其他使用 `EXTROCO_API_KEY` 的工具；**取得用户明确同意后**才使用 `--confirm-replace`。私密注入会遮住父进程的旧值，所以 Agent 必须在注入前判断是否需要征得同意。验证失败或不同意时保留旧配置。
 
-## 密钥与模型
+macOS/Linux 助手把密钥存入仓库外的 `~/.config/extroco/image-gen.env`（明文，权限 `600`），只在 `.zshrc` 或 `.bashrc` 添加加载语句。可用 `--shell zsh` 或 `--shell bash` 指定；Bash 登录终端需加载 `.bashrc`。当前终端用 `source ~/.config/extroco/image-gen.env` 加载。Windows 用户先用同一检查脚本验证临时注入的值，再在系统「用户环境变量」中保存，替换前同样需要确认。
 
-脚本只从运行时环境变量 `EXTROCO_API_KEY` 取密钥。由用户在自己的终端输入，或由启动器注入；**不发到聊天，不写进命令参数、配置、`.env`、凭据库、仓库或日志。** 例如在自己的交互式 Bash 中运行下面这行，再按提示输入密钥并回车，输入不回显：
+### 什么时候能说「可以直接画图了」
 
-```bash
-set +x; IFS= read -r -s -p 'Extroco API key: ' EXTROCO_API_KEY && export EXTROCO_API_KEY; printf '\n'
-```
+重开实际使用的 Agent 或让它重新加载持久配置，在**与生图相同的启动方式和环境映射下**再次运行 `python3 scripts/check_models.py --check-image`，不要临时传入候选密钥来代替验收。退出码为 0 才报告就绪。若只能验证另一个终端、无法在实际生图环境运行检查，就说「密钥已保存，客户端尚未验证」。离线 `image_gen.py check` 成功也不能替代这一步。查列表不验证余额、参考图能力或实际生成结果；安装时不用出测试图。
 
-在同一个 shell 再运行 `check`。用完可执行 `unset EXTROCO_API_KEY`。模型 ID 请以自己 Extroco 账号当前可用、且支持所需输入的模型为准，用 `--model` 指定，或在当前 shell 执行 `export EXTROCO_IMAGE_MODEL='账号可用的模型ID'`（先替换示例值）。`--model` 优先；两者都不提供就不会发起请求。
-
-## 在 DeepSeek Harness 中接入 MCP（可选）
-
-以下字段按 DSH `0.2.2-rc.5` 随附的 `dsh-mcp-manager`、`dsh-mcp-client` 和 `dsh-credentials-local` 文档核对。**只有用户明确要安装 MCP 时才修改设置**；Skill 可以单独使用。
-
-1. **先注入密钥，再启动 DSH Host。** macOS 从 Dock/Finder 打开的应用一般不会继承当前终端的 `export`。应完全退出旧 Host，从已经注入变量的环境启动实际 Host 进程；只刷新网页、重开会话或在 Agent 的临时 shell 里 `export` 无效。
-2. 在 DSH 设置的 MCP 服务器列表中新增一项，不替换已有列表。按下表填写；Python 路径可以用 `command -v python3` 核对。已有同名服务时先核实来源，不覆盖。
-
-   | 字段 | 值 |
-   |---|---|
-   | 服务器名 | `extroco` |
-   | 传输 | `stdio` |
-   | 命令 | Python 3 可执行文件的绝对路径 |
-   | 参数 | 两个独立参数：`/绝对路径/image-gen/scripts/image_gen.py`、`mcp` |
-   | 环境变量 | 名称 `EXTROCO_API_KEY`，值原样填 **`${credential:EXTROCO_API_KEY}`** |
-
-   DSH 会清理 stdio 子进程继承的敏感变量，所以不能省略这个映射。设置里的 MCP 管理器会自动展开引用；若自行使用底层 `dsh-mcp-client` 配置，须设置 `expandTemplates: true`。不要填 `$EXTROCO_API_KEY`、`${env:EXTROCO_API_KEY}` 或实际密钥。
-
-   生图耗时可能超过 MCP 默认的 60 秒。管理器支持按服务器设置 `toolCallTimeoutMs`，例如 `300000`（5 分钟）；这不是启动超时 `startupTimeoutMs`。调用超时不能证明服务端未扣费，不要自动重试。
-
-   **保证来源只有 Host 环境：** 此版本的 `${credential:…}` 并非环境专用语法；默认提供器按「凭据库 → Host 启动环境 → 项目 `.env` → DSH 的 `.env`」查找。不要在这些文件或凭据库保存同名项。如果无法确认来源，别启用这项连接，改用上面的 CLI。
-3. 在新会话检查工具列表是否有 `mcp__extroco__image_gen`，无需实际调用。缺工具时先核对 Host 启动环境和两个绝对路径；看到工具仅说明本地服务已注册，不代表远端模型可用。
-
-**给代装的 Agent：** 安装验收到 `check` 或 MCP 工具发现为止，不索取密钥，不调用付费接口。实际使用见 [Skill 说明](SKILL.md)。
+验收通过后，想生成第一张图时，运行[不需要参考图的文生图示例](SKILL.md#画第一张图)。
