@@ -8,9 +8,59 @@
 
 写一句描述就能出图，也可以带上你选好的参考图，一次生成多个版本。请求发给 [Extroco](https://extroco.com)，成图保存到本地。
 
-[快速开始](#快速开始) · [安装到 Agent](#安装到-agent) · [配置密钥](#配置密钥) · [常用选项](#常用选项) · [透明背景](#生成透明背景图片)
+[安装到 Agent](#安装到-agent) · [快速开始](#快速开始) · [配置密钥](#配置密钥) · [常用选项](#常用选项) · [透明背景](#生成透明背景图片)
 
 </div>
+
+## 安装到 Agent
+
+把这句话发给 Agent 就行：
+
+> 帮我安装 https://github.com/zou0613/image-gen。已有的就复用，缺密钥时打开输入框帮我配好。只查模型，不出测试图。
+
+### DeepSeek Harness 快速安装
+
+默认装到当前项目，只需要 Git 和 Python 3.8+，不用 Node、npm 或 pip。Agent 先看本会话的技能列表：已有 `image-gen`，确认是本仓库且文件齐全就复用；有同名但来源不同或不明就停，不覆盖，也不再装一份把它遮住。
+
+没有同名项时，从任务目录运行下面这条命令。它找到项目根目录，浅克隆到 `.agents/skills/image-gen`，并输出安装路径。重复运行时，已有的同源完整克隆不会再下载。
+
+```sh
+(
+  set -eu
+  repo=https://github.com/zou0613/image-gen.git
+  root=$(git rev-parse --show-toplevel 2>/dev/null || pwd -P)
+  target="$root/.agents/skills/image-gen"
+  if [ ! -e "$target" ] && [ ! -L "$target" ]; then
+    mkdir -p "$(dirname "$target")"
+    GIT_TERMINAL_PROMPT=0 git clone --depth 1 -- "$repo" "$target"
+  elif [ -L "$target" ] || [ ! -d "$target/.git" ] ||
+       [ "$(git -C "$target" config --local --get remote.origin.url)" != "$repo" ]; then
+    printf '目标已有同名项，未覆盖：%s\n' "$target" >&2
+    exit 1
+  fi
+  for file in SKILL.md README.md scripts/image_gen.py scripts/image_dimensions.py scripts/check_models.py scripts/setup_key.py; do
+    if [ ! -f "$target/$file" ] || [ ! -r "$target/$file" ]; then
+      printf '安装文件缺失或不可读：%s\n' "$target/$file" >&2
+      exit 1
+    fi
+  done
+  printf '%s\n' "$target"
+)
+```
+
+要跨项目使用，把 `target` 改成 `"${DSH_AGENTS_HOME:-$HOME/.agents}/skills/image-gen"`。默认开启技能目录监听，下一步尝试加载 `image-gen` 即可，不必先重启。只有没加载到时，才核对会话的项目根目录和自定义扫描设置。以后从任务目录执行脚本的绝对路径，成图仍保存到任务目录。
+
+### 其他 Agent
+
+在目标项目里运行 [Skills 安装器](https://github.com/vercel-labs/skills#install-a-skill)，选择自己的客户端。先确认没有来源不明的同名 Skill；跨项目安装再加 `-g`。
+
+```sh
+npx skills add zou0613/image-gen --skill image-gen
+```
+
+没有 Node 也能装：用 DSH 小节里的 Git 命令，把 `target` 改为客户端实际扫描的技能目录下的 `image-gen`。不确定目录时再查该客户端文档。
+
+**安装后由 Agent 验收：** 在实际执行生图的环境里[检查已有密钥](#先查现有密钥不生图)。已配置就复用；确实缺少时才[打开输入框代配](#由-agent-代配)。验收只查模型，不生图。
 
 ## 快速开始
 
@@ -19,7 +69,7 @@
 **1. 克隆仓库，检查账号可用的生图模型。** 这一步不会出图。缺密钥就先去[配置密钥](#配置密钥)。
 
 ```sh
-git clone https://github.com/zou0613/image-gen.git
+git clone --depth 1 https://github.com/zou0613/image-gen.git
 cd image-gen
 python3 scripts/check_models.py --check-image
 ```
@@ -32,33 +82,31 @@ python3 scripts/image_gen.py generate --prompt '白色背景上的一个蓝色�
 
 未用 `--model` 或 `EXTROCO_IMAGE_MODEL` 指定模型时，账号能看到 `gpt-image-2.6-sunburst` 才默认用它。否则脚本会列出模型并停止，等你用 `--model ID` 选定再生成。
 
-## 安装到 Agent
-
-可以把仓库地址发给 Agent，或自己按下面几步安装。客户端需要支持读取 [Skill 说明](SKILL.md) 和执行本地命令。
-
-1. **找对目录。** 查当前客户端文档，确认它扫描哪个技能目录。只给一个项目用就选项目级目录，跨项目用就选它支持的用户级目录。
-2. **查重，再克隆。** 先看目标目录和客户端技能列表。已有同名 Skill，且来源是 [zou0613/image-gen](https://github.com/zou0613/image-gen)、脚本齐全，就复用。若来源不同或不明，停下，不覆盖也不另装一份遮住它。没有同名项时，在技能目录下执行 `git clone https://github.com/zou0613/image-gen.git image-gen`。
-3. **确认客户端能加载。** 按客户端说明刷新技能列表或重开会话，确认列表里出现 `image-gen`，且能加载这份 [Skill 说明](SKILL.md)。若没有，先核对扫描目录和安装范围。
-4. **在真正执行生图命令的环境里验收。** 按下方[密钥检查](#先查现有密钥不生图)操作，只查模型，不出测试图。日常调用时，从 Agent 的任务目录用脚本的绝对路径执行；相对参考图路径和默认输出目录都以任务目录为准。
-
 ## 配置密钥
 
 ### 先查现有密钥，不生图
 
-在实际执行生图命令的环境里，从仓库目录运行：
+从仓库或 Skill 目录执行下面这一条检查。当前环境有密钥就用它；没有时，先加载安装助手写入的配置，再查模型。能看到至少一个已支持模型且退出码为 `0`，就复用现有密钥，不重新保存。只有临时注入的值才需要[持久保存](#保存密钥)。
 
 ```sh
-python3 scripts/check_models.py --check-image
+(
+  set -e
+  env_file="$HOME/.config/extroco/image-gen.env"
+  if [ -z "${EXTROCO_API_KEY:-}" ] && [ -f "$env_file" ]; then
+    . "$env_file"
+  fi
+  python3 scripts/check_models.py --check-image
+)
 ```
 
-命令只读取 `EXTROCO_API_KEY`。缺值时不联网，有值时只查 `GET /v1/models`。列出至少一个已支持的模型且退出码为 `0`，就可以复用现有密钥。已持久配置的不用重存；只在当前进程临时设置的，见下方[保存密钥](#保存密钥)。不要打印密钥、列出全部环境变量，也不要翻用户配置找密钥。
+没配密钥时不联网；配了只发一次 `GET /v1/models`。从任务目录执行时，把脚本换成绝对路径。在 DSH 的非交互 Bash 里，查模型和生图都要在同一次命令里加载所需配置。不要打印密钥、列出全部环境变量，也不要翻用户配置找密钥。
 
 <details>
 <summary>检查没有通过？</summary>
 
 | 检查结果 | 怎么处理 |
 | --- | --- |
-| 当前进程缺密钥 | 已保存过就先重新加载配置或重启客户端。有现成密钥就用它，没有再申请。 |
+| 缺少密钥 | 有现成的就[由 Agent 代配](#由-agent-代配)，没有再申请。 |
 | 鉴权失败（401） | 先核对密钥是否复制完整，确认已撤销或无效再申请新的。 |
 | 密钥有效，但没有已支持的生图模型 | 检查是否选了「生图专用」分组。只看到语言模型不等于密钥无效。 |
 | 权限不足（403）或列表为空 | 查账号权限和分组，不自动换钥。 |
@@ -70,26 +118,29 @@ python3 scripts/check_models.py --check-image
 
 进 [Extroco](https://extroco.com) → 左侧「API密钥」→ 右上角「创建API密钥」→ 选择「生图专用」并创建 → 回到列表复制密钥。
 
+### 由 Agent 代配
+
+1. 确实缺密钥时，请用户在密钥输入框粘贴**现有的**生图密钥，没有才引导[申请](#申请密钥)。如果用户已贴进普通聊天，不复述、不让用户在聊天里重发，也不凭这件事要求换钥。聊天可能留存；可以用同一把仍有效的密钥在专用输入框完成配置。
+2. **macOS 本机桌面**：Agent 告诉用户会弹出系统窗口，再运行下面的命令。用户只需在 3 分钟内粘贴密钥、点「验证并保存」。如果命令工具默认等待时间较短，Agent 用它的后台任务功能等待结果。客户端如果自带可私密注入的密钥框，优先用它，只把值传入安装助手进程的 `EXTROCO_API_KEY`，不加 `--dialog`。密钥不进命令文本、普通工具参数、仓库或日志。两种入口都没有时，先看能否由 Agent 启动不回显的交互提示，实在不行再给出[手动配置](#保存密钥)。
+
+   ```sh
+   python3 scripts/setup_key.py --dialog
+   ```
+
+3. 助手只查 `GET /v1/models`，验证通过才保存。替换已有密钥会影响其他读取 `EXTROCO_API_KEY` 的工具：先说明影响并取得明确同意，再用 `--confirm-replace`。私密注入会遮住父进程的旧值，须在注入前判断是否需要征得同意。验证失败、取消或未获同意，保留旧配置。
+4. 由 Agent 在实际生图环境[加载并检查](#先查现有密钥不生图)保存后的配置，不用临时注入的候选值代替验收。如果只能在另一个终端验证，就说明「密钥已保存，客户端尚未验证」，不让用户反复重配。只查模型，不出测试图。若明确获准替换，且执行环境里还留着以前的值，应先更新客户端的来源，或在该 Skill 的同一次命令里显式加载新配置；不要在验收时查到旧值却报告成功。
+
 ### 保存密钥
 
-macOS / Linux 可以在自己的终端运行安装助手。它会复用当前进程中的密钥；如果没有，会通过不回显的提示接收。指定 `--new-key` 可重新输入候选密钥。
+macOS / Linux 自己配置时，可在交互式终端运行安装助手。它会复用当前进程中的密钥；没有时会提示粘贴，输入不回显。指定 `--new-key` 可重新输入候选密钥。
 
 ```sh
 python3 scripts/setup_key.py
 ```
 
-助手验证通过才保存。密钥以明文保存在仓库外的 `~/.config/extroco/image-gen.env`，文件权限为 `600`；`.zshrc` 或 `.bashrc` 只添加加载语句。可用 `--shell zsh` 或 `--shell bash` 指定；Bash 登录终端需要加载 `.bashrc`。当前终端可运行 `source ~/.config/extroco/image-gen.env`。Windows 先检查临时注入的值，再将 `EXTROCO_API_KEY` 保存到系统「用户环境变量」。
+助手验证通过才保存。密钥以明文保存在仓库外的 `~/.config/extroco/image-gen.env`，文件权限为 `600`；`.zshrc` 或 `.bashrc` 只添加加载语句。可用 `--shell zsh` 或 `--shell bash` 指定；Bash 登录终端需要加载 `.bashrc`。当前终端可运行 `source ~/.config/extroco/image-gen.env`。Windows 先检查临时注入的值，再将 `EXTROCO_API_KEY` 保存到系统「用户环境变量」；替换已有值也要确认。
 
-<details>
-<summary>由 Agent 代配置，或需要更换已有密钥</summary>
-
-优先使用隐藏输入。客户端支持私密进程注入时，只把候选值注入安装助手的 `EXTROCO_API_KEY`；否则让用户在自己的交互式终端输入。不要把聊天里的密钥拼进命令、写进仓库或日志，也不要复述它。普通聊天可能留存。
-
-替换已有密钥会影响其他读取 `EXTROCO_API_KEY` 的工具。先说明影响并取得用户明确同意，再加 `--confirm-replace`（Windows 手动替换也要确认）。私密注入会遮住父进程的旧值，须在注入前判断是否需要征得同意。未通过验证或未获同意，保留旧配置。
-
-</details>
-
-保存后，重新加载或重开实际用来生图的客户端，再跑一次 `python3 scripts/check_models.py --check-image`。退出码为 `0` 才算验收通过，不要临时注入候选值来代替验收。如果只能在另一个终端验证，就如实说明「密钥已保存，客户端尚未验证」。离线 `python3 scripts/image_gen.py check` 只看变量有没有设置；查模型也只验证可见性，不代表余额足够、支持参考图或一定能出图。
+保存后，在实际生图环境重新加载并运行 `python3 scripts/check_models.py --check-image`。退出码为 `0` 才算验收通过。离线 `python3 scripts/image_gen.py check` 只看变量有没有设置；查模型也只验证可见性，不代表余额足够、支持参考图或一定能出图。
 
 ## 选模型
 

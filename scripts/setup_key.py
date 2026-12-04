@@ -4,6 +4,7 @@ import getpass
 import os
 import shlex
 import stat
+import subprocess
 import sys
 import tempfile
 import warnings
@@ -11,7 +12,35 @@ from pathlib import Path
 from check_models import image_models
 
 
-def setup(shell, new_key=False, confirmed=False):
+def read_key_dialog():
+    if sys.platform != 'darwin':
+        raise RuntimeError('--dialog 仅支持有桌面会话的 macOS。')
+    # 系统输入框和 Python 通过私有管道交接；密钥不进入命令参数、终端输出或对话。
+    script = '''
+set entry to display dialog "粘贴你的 Extroco 生图密钥。输入仅用于本机配置和 Extroco 模型查询。" default answer "" with hidden answer with title "image-gen：配置 Extroco" buttons {"取消", "验证并保存"} default button 2 cancel button 1 giving up after 180
+if gave up of entry then error number -1712
+return text returned of entry
+'''
+    try:
+        result = subprocess.run(['/usr/bin/osascript', '-e', script], capture_output=True, timeout=185)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError('密钥输入框已超时，未修改原配置。') from None
+    except OSError:
+        raise RuntimeError('无法打开 macOS 密钥输入框，未修改原配置。') from None
+    if result.returncode:
+        if b'(-128)' in result.stderr:
+            raise RuntimeError('已取消密钥配置，未修改原配置。')
+        if b'(-1712)' in result.stderr:
+            raise RuntimeError('密钥输入框已超时，未修改原配置。')
+        raise RuntimeError('无法打开 macOS 密钥输入框，未修改原配置。')
+    answer = result.stdout[:-1] if result.stdout.endswith(b'\n') else result.stdout
+    try:
+        return answer.decode('ascii')
+    except UnicodeDecodeError:
+        raise RuntimeError('密钥格式不正确，请核对复制的值。') from None
+
+
+def setup(shell, new_key=False, confirmed=False, dialog=False):
     # 密钥文件独立于 Git 项目；启动配置只保存加载语句，不把密钥复制到启动脚本。
     home = Path.home().resolve()
     directory = home / '.config/extroco'
@@ -22,7 +51,9 @@ def setup(shell, new_key=False, confirmed=False):
         sys.exit('配置路径含链接或不是绝对路径，请手动配置。')
     # 默认复用当前变量。换钥时选择隐藏输入；若终端无法关闭回显，宁可失败也不明文读取。
     current = os.environ.get('EXTROCO_API_KEY', '')
-    if new_key or not current:
+    if dialog:
+        key = read_key_dialog()
+    elif new_key or not current:
         with warnings.catch_warnings():
             warnings.simplefilter('error', getpass.GetPassWarning)
             key = getpass.getpass('粘贴生图密钥（不回显）：')
@@ -75,13 +106,15 @@ def setup(shell, new_key=False, confirmed=False):
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--shell', choices=('bash', 'zsh'), default=Path(os.environ.get('SHELL', '')).name)
-    p.add_argument('--new-key', action='store_true', help='忽略当前值，通过隐藏输入验证候选密钥')
+    inputs = p.add_mutually_exclusive_group()
+    inputs.add_argument('--new-key', action='store_true', help='忽略当前值，通过终端隐藏输入验证候选密钥')
+    inputs.add_argument('--dialog', action='store_true', help='打开 macOS 密钥输入框，用户不必操作终端')
     p.add_argument('--confirm-replace', action='store_true', help='仅在用户明确同意影响其他工具后允许替换')
     args = p.parse_args()
     if os.name != 'posix' or args.shell not in ('zsh', 'bash'):
         sys.exit('请选择 macOS/Linux 的 zsh 或 bash，其他环境按安装指南配置。')
     try:
-        setup(args.shell, args.new_key, args.confirm_replace)
+        setup(args.shell, new_key=args.new_key, confirmed=args.confirm_replace, dialog=args.dialog)
     except RuntimeError as exc:
         sys.exit(str(exc))
     except (OSError, EOFError, getpass.GetPassWarning):
