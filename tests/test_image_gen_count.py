@@ -208,6 +208,7 @@ class ImageCountTests(unittest.TestCase):
                 self.assertEqual((fields['prompt'], fields['size'], fields['n']), (self.args['prompt'], '2K', 1))
                 self.assertEqual((fields['background'], fields['output_format'], fields['response_format']),
                                  ('transparent', 'png', 'b64_json'))
+                self.assertIs(fields['watermark'], False)
                 uris = ['data:image/png;base64,' + base64.b64encode(png(int(n))).decode() for n in names]
                 if names:
                     self.assertEqual(fields['image'], uris[0] if len(names) == 1 else uris)
@@ -245,6 +246,55 @@ class ImageCountTests(unittest.TestCase):
                 self.assertEqual(fields['background'], background)
                 self.assertNotIn('output_format', fields)
 
+    def test_seedream_watermark_cli_sends_json_bool_without_changing_prompt(self):
+        ref = self.work / 'ref.png'
+        ref.write_bytes(png(42))
+        cases = (
+            (None, []),
+            ('true', []),
+            ('false', ['--reference', ref.name, '--background', 'transparent']),
+        )
+        for value, options in cases:
+            with self.subTest(value=value):
+                self.request.reset_mock()
+                argv = ['image_gen', 'generate', '--model', image_gen.SEEDREAM, '--prompt', self.args['prompt'],
+                        *options]
+                if value is not None:
+                    argv += ['--watermark', value]
+                with patch.object(sys, 'argv', argv), patch.object(image_gen.os, 'getcwd', return_value=str(self.work)):
+                    with redirect_stdout(StringIO()):
+                        image_gen.main()
+                self.request.assert_called_once()
+                route, body, media = self.request.call_args.args[1]
+                self.assertEqual((route, media), ('/v1/images/generations', 'application/json'))
+                fields = json.loads(body)
+                self.assertIs(fields['watermark'], value == 'true')
+                self.assertEqual(fields['prompt'], self.args['prompt'])
+                if options:
+                    self.assertEqual(fields['image'], 'data:image/png;base64,' + base64.b64encode(png(42)).decode())
+                    self.assertEqual(fields['background'], 'transparent')
+                    self.assertEqual(fields['output_format'], 'png')
+                else:
+                    self.assertNotIn('image', fields)
+
+    def test_watermark_rejects_unsupported_models_before_generation(self):
+        for model in (*image_gen.GPT_TRANSPARENT_MODELS, 'unknown-image-model'):
+            with self.subTest(model=model):
+                with self.assertRaisesRegex(image_gen.Problem, '--watermark requires --model'):
+                    image_gen.generate(dict(self.args, model=model, watermark='false'))
+        self.request.assert_not_called()
+        self.assertFalse((self.work / 'outputs').exists())
+
+    def test_watermark_rejects_invalid_cli_value_without_submission(self):
+        argv = ['image_gen', 'generate', '--model', image_gen.SEEDREAM, '--prompt', 'tree', '--watermark', 'off']
+        stderr = StringIO()
+        with patch.object(sys, 'argv', argv), redirect_stderr(stderr), self.assertRaises(SystemExit) as exit_status:
+            image_gen.main()
+        self.assertEqual(exit_status.exception.code, 2)
+        self.assertIn('No generation request was sent', stderr.getvalue())
+        self.request.assert_not_called()
+        self.assertFalse((self.work / 'outputs').exists())
+
     def test_defaults_and_explicit_format(self):
         for model in (*image_gen.SUPPORTED, 'unknown'):
             for explicit in (None, 'url'):
@@ -256,6 +306,10 @@ class ImageCountTests(unittest.TestCase):
                 self.assertNotIn('size', fields)
                 self.assertNotIn('background', fields)
                 self.assertNotIn('output_format', fields)
+                if model == image_gen.SEEDREAM:
+                    self.assertIs(fields['watermark'], False)
+                else:
+                    self.assertNotIn('watermark', fields)
         (self.work / 'ref').write_bytes(png(0))
         for options, expected in (({}, 'b64_json'), ({'response_format': 'url'}, 'url')):
             image_gen.generate(dict(self.args, model=image_gen.SUPPORTED[0], references=['ref'], **options))

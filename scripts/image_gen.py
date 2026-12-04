@@ -263,6 +263,13 @@ def generate(args):
             fields['background'] = background
             if model == SEEDREAM and background == 'transparent':
                 fields['output_format'] = 'png'
+        if 'watermark' in args:
+            require(model == SEEDREAM, f'--watermark requires --model {SEEDREAM} or the same configured model.')
+        if model == SEEDREAM:
+            watermark = args.get('watermark', 'false')
+            require(watermark in ('true', 'false'), 'Invalid watermark option. Use --watermark true or false.')
+            # Seedream 默认关闭可见水印；只在明确开启时发送 JSON true。
+            fields['watermark'] = watermark == 'true'
         refs, remaining = [], TOTAL_LIMIT
         for index, name in enumerate(names, 1):
             # 每读一张都扣减整批预算，因此多图不能绕过单图或总大小上限。
@@ -350,6 +357,8 @@ def main():
     options = gen.add_argument_group('generation options')
     options.add_argument('--background', choices=('auto', 'opaque', 'transparent'), default=argparse.SUPPRESS,
                          help='transparent: GPT 2.6 Flare/Sunburst without references, or Seedream 5.5; auto/opaque: Seedream only')
+    options.add_argument('--watermark', choices=('true', 'false'), default=argparse.SUPPRESS,
+                         help='visible watermark; Seedream 5.5 only (default: false for Seedream)')
     options.add_argument('--size', default=argparse.SUPPRESS, help='image dimensions, e.g. 1024x1024')
     options.add_argument('--response-format', default=argparse.SUPPRESS, help='provider response format, e.g. url or b64_json')
     gen.add_argument('--model', default=argparse.SUPPRESS,

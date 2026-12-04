@@ -108,6 +108,7 @@ python3 scripts/setup_key.py
 | 带参考图 | 每张传一个 `--reference 路径`，按选定顺序传。只上传你明确选中的图，原文件可能带 EXIF 信息。 |
 | 生成多张 | `--count N`，范围 1–10，默认 1。每张单独发请求，最多同时 8 个，可能分别计费。 |
 | 指定像素尺寸 | `--size 1024x1024`。返回尺寸由模型决定；带参考图时只对 Seedream 开放。 |
+| 控制可见水印 | 仅 Seedream 5.5：默认关闭；`--watermark true` 开启。见 [Seedream 可见水印](#seedream-可见水印)。 |
 | 改保存位置 | `--output-dir DIR`。相对路径以当前工作目录为准。 |
 | 指定响应格式 | 三个已测模型默认请求 `b64_json`。显式 `--response-format url` 会原样提交，但服务端未必返回 URL，下载仍需通过公网 HTTPS 检查。 |
 
@@ -133,6 +134,17 @@ python3 scripts/image_gen.py generate --model doubao-seedream-5-5-261028 \
 ```
 
 Seedream 也可以直接文生图。打开透明底时，脚本会给 Seedream 补上 `output_format=png`；`--background auto` 和 `--background opaque` 也只对它开放。判断成图是否真透明，看原图 Alpha 通道有没有透明像素，不能只看 `.png` 扩展名。
+
+### Seedream 可见水印
+
+用 Seedream 5.5 生新图时，脚本默认发送 `watermark: false`，关闭接口叠加的「AI生成」可见水印。不用额外传参数，透明背景也一样：
+
+```sh
+python3 scripts/image_gen.py generate --model doubao-seedream-5-5-261028 \
+  --prompt '一个红色五角星贴纸' --background transparent
+```
+
+想加上可见水印就传 `--watermark true`；也可以用 `--watermark false` 显式关闭。这不会擦除已有图片上的水印，也不代表图片里没有不可见标记。其他模型不受影响。
 
 ## 找到成图和失败原因
 
