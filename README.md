@@ -23,7 +23,7 @@ python3 scripts/check_models.py --check-image
 
 | 检查结果 | 安装 Agent 怎么做 |
 |---|---|
-| 列出已支持的生图模型（退出码 0） | 复用这把密钥。若仅临时注入，按下文持久保存；已经持久配置则不用重写。记下返回的模型 ID，实际生成时用 `--model` 传入。 |
+| 列出已支持的生图模型（退出码 0） | 复用这把密钥。若仅临时注入，按下文持久保存；已经持久配置则不用重写。安装验收只查可见性，生成时按下面的规则选模型。 |
 | 当前进程缺密钥 | 如果用户已保存过，先重新加载或重启宿主；否则让用户提供已有密钥，没有再引导申请。 |
 | 鉴权失败（401） | 核对是否复制完整；密钥已撤销或无效才引导重新申请。 |
 | 密钥有效，但未查到已支持的生图模型 | 不能确认可生图。先检查密钥是否选了「生图专用」分组；只有语言模型不等于密钥无效。 |
@@ -51,4 +51,47 @@ macOS/Linux 助手把密钥存入仓库外的 `~/.config/extroco/image-gen.env`�
 
 重开实际使用的 Agent 或让它重新加载持久配置，在**与生图相同的启动方式和环境映射下**再次运行 `python3 scripts/check_models.py --check-image`，不要临时传入候选密钥来代替验收。退出码为 0 才报告就绪。若只能验证另一个终端、无法在实际生图环境运行检查，就说「密钥已保存，客户端尚未验证」。离线 `image_gen.py check` 成功也不能替代这一步。查列表不验证余额、参考图能力或实际生成结果；安装时不用出测试图。
 
-验收通过后，想生成第一张图时，运行[不需要参考图的文生图示例](SKILL.md#画第一张图)。
+`--check-image` 识别 `gpt-image-2.6-flare`、`gpt-image-2.6-sunburst` 和 `doubao-seedream-5-5-261028`，只列出当前密钥可见的 ID。
+
+## 安装后：生成与读取结果
+
+验收通过后，按[文生图示例](SKILL.md#画第一张图)生成。没有 `--model` 或 `EXTROCO_IMAGE_MODEL` 覆写时，先查账号完整模型列表，有 `gpt-image-2.6-sunburst` 就用它；没有就输出 `available_models`、`selection_required: true`，退出码为 2，不出图、不自动换模型。选定后加 `--model ID`。需要先看完整列表可运行 `python3 scripts/check_models.py`，不用 `--check-image`。候选区别见[选模型](SKILL.md#选模型)。
+
+默认一张；需要十张时，在同一条命令加 `--count 10`。脚本每张发一个可能单独计费的请求，先并行 8 个，全部成功后再发剩下 2 个。
+
+图片默认放在运行命令的工作目录下的 `outputs/`，不是脚本的安装目录。可用 `--output-dir DIR` 指定位置，相对路径仍从当前工作目录算。生图前，脚本会创建缺少的目录，用临时文件测试写入和保存所需的硬链接，然后清理临时文件。测试失败时不发生成请求，也不会自动换目录。
+
+已测三模型默认请求 `b64_json` 以便本地保存；显式 `--response-format url` 仍按原值提交，实际返回由服务端决定。下载检查不因指定 `url` 而放宽。
+
+返回的 JSON 中，顶层 `requested_size` 记录请求值（如 `"1024x1024"`，未传则为 `null`）。每张已保存的图见 `images[]`：`path` 是本地路径，`width` 和 `height` 是实际像素数，`format` 为 `png`、`jpeg` 或 `webp`。不要从请求值推算成图尺寸。各模型的参考图接口、选项和实测限制见[参数说明](SKILL.md#接口参数与脚本保护值)。
+
+### 生图失败时看哪里
+
+- 提交前的错误写到标准错误，说明没有发出生图请求。例如密钥缺失、参考图读不到、输出目录无法写入。
+- 批次失败时退出码为 1，标准输出仍保留成功图片和 `not_started`。`errors[]` 每项有从 1 开始的 `index`、`message` 和 `stage`：`preflight` 是该张图未提交，`request` 是请求或 HTTP 状态异常，`response` 是响应或图片无法解析，`download` 是取图失败，`save` 是本地保存失败。
+- 除了提交前错误，不要把失败当成没有扣费。先看已保存的张数和失败阶段；脚本不会自动重试或重跑整批。
+
+### 生成透明背景图片
+
+做贴纸、图标或要叠在别的底图上的商品素材时，加 `--background transparent`。做白底商品图或带实际场景的插画时不用加。这个选项单独发送，不改写提示词。
+
+**只有文字描述：** 从 Skill 目录运行下面的命令。也可以把模型换成 `gpt-image-2.6-flare`，这两个 GPT 模型只在不传 `--reference` 时开放此选项。
+
+```sh
+python3 scripts/image_gen.py generate --model gpt-image-2.6-sunburst \
+  --prompt '一个居中的红色五角星' --background transparent
+```
+
+**有参考图：** 用 Seedream 5.5，换成你选定的图片。多图按顺序重复 `--reference`，最多 10 张。这个模型也能直接文生图，做透明底时脚本会补发 `output_format=png`。`--background auto` 和 `--background opaque` 仍只对 Seedream 开放。
+
+```sh
+python3 scripts/image_gen.py generate --model doubao-seedream-5-5-261028 \
+  --prompt '保留杯子的外形和釉色，做成一张贴纸' --reference './杯子.png' \
+  --size 1024x1024 --background transparent
+```
+
+要确认真透明，看原图的 Alpha 通道有没有透明像素。文件名以 `.png` 结尾不代表有透明底。
+
+## 运行离线测试
+
+在仓库根目录运行 `python3 -B -m unittest discover -s tests -v`。测试用模拟响应，不需要密钥，也不会发真实生图请求。[GitHub Actions](.github/workflows/tests.yml) 在推送 `main` 或提交拉取请求时运行同一套测试。

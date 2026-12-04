@@ -7,8 +7,10 @@ import os
 import sys
 
 
-# 这是项目识别的生图模型列表，不是账号可见的全部模型。顺序也是验收结果的优先顺序。
-SUPPORTED = ('gpt-image-2.6-flare', 'gpt-image-2.6-sunburst')
+# 白名单用于安装验收，不代表账号可见的全部模型，也不作为自动回退顺序。
+DEFAULT_MODEL = 'gpt-image-2.6-sunburst'
+SEEDREAM = 'doubao-seedream-5-5-261028'
+SUPPORTED = (DEFAULT_MODEL, 'gpt-image-2.6-flare', SEEDREAM)
 
 
 def list_models(key):

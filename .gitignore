@@ -1,0 +1,11 @@
+# Default generated images, including runs from a subdirectory.
+outputs/
+
+# Local environment files can contain API keys.
+*.env
+*.env.*
+
+# Python caches.
+__pycache__/
+*.py[cod]
+.pytest_cache/
